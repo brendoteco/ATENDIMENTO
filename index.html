@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- ATENDIMENTO-VERSAO:2026-12-15c-guardiao-silencioso -->
+<!-- ATENDIMENTO-VERSAO:2026-12-15d-whatsapp-lista -->
 <html lang="pt-BR">
 <head>
 <script>/*GUARDIAO-V2-SILENCIOSO sistema=atendimento*/
@@ -140,7 +140,7 @@ a{color:#0e7490;font-weight:800}
 <div id="toast"></div>
 
 <script>
-const ATENDIMENTO_VERSAO='2026-12-15c-guardiao-silencioso';
+const ATENDIMENTO_VERSAO='2026-12-15d-whatsapp-lista';
 const DB='https://pizza-perfect-de5ba-default-rtdb.firebaseio.com/atendimento/estado.json';
 const LS='atendimento_estado_v1', LS_SESSAO='atendimento_sessao_v1';
 let S=null, carregouNuvem=false, sujo=false, enviando=false, timerEnvio=null;
@@ -185,6 +185,10 @@ function esperaInfo(c){
 const STATUS={novo:['🆕 Novo','s-novo','novo'],'em atendimento':['👨‍💻 Em atendimento','s-em','em'],'aguardando cliente':['⏳ Aguardando cliente','s-aguardando','aguardando'],resolvido:['✅ Resolvido','s-resolvido','resolvido']};
 const PRIORIDADE={urgente:'🔥 Urgente',alta:'⬆️ Alta',normal:'Normal',baixa:'⬇️ Baixa'};
 function chamado(id){return S.chamados.find(c=>c.id===id)}
+/* WhatsApp do cliente: aceita com ou sem 55; inválido = '' (sem botão, não inventa) */
+function waCliente(c){let d=String((c&&c.whats)||'').replace(/\D/g,'');
+  if(d.length===10||d.length===11)d='55'+d;
+  return ((d.length===12||d.length===13)&&d.startsWith('55'))?'https://wa.me/'+d:''}
 function atendente(id){return S.atendentes.find(a=>a.id===id)}
 
 /* ---------- sessão da equipe ---------- */
@@ -518,18 +522,20 @@ function telaPainel(){
       '<div class="sub">👤 '+esc(c.nome)+' • #'+c.codigo+' • <span class="selo p-'+c.prioridade+'">'+PRIORIDADE[c.prioridade]+'</span></div>'+
       '<div class="sub">'+esc(ultima?ultima.texto.slice(0,90):'')+'</div>'+
       '<div class="sub"><span class="espera '+esp.classe+'">'+esp.txt+'</span>'+
-      (c.atendenteNome?' • 👨‍💻 '+esc(c.atendenteNome):' • <b>sem atendente</b>')+'</div></div>'}).join('');
+      (c.atendenteNome?' • 👨‍💻 '+esc(c.atendenteNome):' • <b>sem atendente</b>')+'</div>'+
+      (waCliente(c)?'<div style="margin-top:8px"><a href="'+waCliente(c)+'" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="text-decoration:none"><button class="btn-pequeno btn-verde" style="margin:0;width:auto">💬 WhatsApp do cliente</button></a></div>':'')+
+      '</div>'}).join('');
   return h;
 }
 function restaurarBusca(){const e=document.getElementById('busca');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length)}}
 function telaChamadoEquipe(){
   const c=chamado(chamadoAbertoId);
   if(!c)return '<div class="vazio">Chamado não encontrado.<br><button class="btn" onclick="ir(\'painel\')">Voltar</button></div>';
-  const whats='https://wa.me/55'+c.whats;
+  const whats=waCliente(c);
   let h='<button class="btn-claro" style="margin:0 0 12px" onclick="ir(\'painel\')">⬅️ Voltar para a lista</button>'+htmlCabecalhoChamado(c);
   h+='<div class="card"><div class="linha">'+
     '<button class="btn-pequeno btn-claro" style="margin:0" onclick="assumir(\''+c.id+'\')">👨‍💻 Assumir</button>'+
-    '<a href="'+whats+'" target="_blank" style="flex:1;text-decoration:none"><button class="btn-pequeno btn-verde" style="margin:0;width:100%">💬 WhatsApp do cliente</button></a></div>'+
+    (whats?'<a href="'+whats+'" target="_blank" rel="noopener" style="flex:1;text-decoration:none"><button class="btn-pequeno btn-verde" style="margin:0;width:100%">💬 WhatsApp do cliente</button></a>':'')+'</div>'+
     '<label>Status</label><div class="chips">'+Object.keys(STATUS).map(st=>
       '<button class="chip '+(c.status===st?'ativo':'')+'" onclick="mudarStatus(\''+c.id+'\',\''+st+'\')">'+STATUS[st][0]+'</button>').join('')+'</div>'+
     '<label>Prioridade</label><div class="chips">'+Object.keys(PRIORIDADE).map(p=>
