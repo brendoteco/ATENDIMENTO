@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- ATENDIMENTO-VERSAO:2026-12-15d-whatsapp-lista -->
+<!-- ATENDIMENTO-VERSAO:2026-12-16-auditoria-cache-sessao -->
 <html lang="pt-BR">
 <head>
 <script>/*GUARDIAO-V2-SILENCIOSO sistema=atendimento*/
@@ -140,7 +140,7 @@ a{color:#0e7490;font-weight:800}
 <div id="toast"></div>
 
 <script>
-const ATENDIMENTO_VERSAO='2026-12-15d-whatsapp-lista';
+const ATENDIMENTO_VERSAO='2026-12-16-auditoria-cache-sessao';
 const DB='https://pizza-perfect-de5ba-default-rtdb.firebaseio.com/atendimento/estado.json';
 const LS='atendimento_estado_v1', LS_SESSAO='atendimento_sessao_v1';
 let S=null, carregouNuvem=false, sujo=false, enviando=false, timerEnvio=null;
@@ -196,9 +196,13 @@ function sessao(){try{return JSON.parse(localStorage.getItem(LS_SESSAO))}catch(e
 function setSessao(s){if(s)localStorage.setItem(LS_SESSAO,JSON.stringify(s));else localStorage.removeItem(LS_SESSAO)}
 function sessaoValida(){
   const s=sessao();if(!s)return null;
-  if(s.tipo==='admin'){if(S.config.adminHash&&s.hash===S.config.adminHash)return s;setSessao(null);return null}
+  if(s.tipo==='admin'){
+    if(S.config.adminHash&&s.hash===S.config.adminHash)return s;
+    if(!carregouNuvem)return s; /* nuvem ainda não leu: não desloga à toa */
+    setSessao(null);return null}
   const a=atendente(s.id);
   if(a&&a.ativo&&!a.pendente&&a.hash===s.hash)return {tipo:'atendente',id:a.id,nome:a.nome,hash:a.hash};
+  if(!carregouNuvem&&!a)return s; /* idem: espera a nuvem antes de derrubar */
   setSessao(null);return null;
 }
 function meuNome(){const s=sessaoValida();return s?(s.tipo==='admin'?'Admin':s.nome):''}
@@ -246,7 +250,12 @@ async function puxar(){
     const r=await fetch(DB+'?cb='+Date.now());if(!r.ok)throw 0;
     const remoto=await r.json();
     const antes=JSON.stringify(S);
-    if(remoto&&remoto.chamados)S=mesclar(remoto,S);
+    if(remoto&&remoto.chamados){S=mesclar(remoto,S);
+      /* chamado/mensagem local que a nuvem não tem (envio sobrescrito por
+         outro celular): reenvia, nada some em silêncio */
+      const idsR=new Set((remoto.chamados||[]).map(c=>c&&c.id));
+      const msgsR=new Set();(remoto.chamados||[]).forEach(c=>(c.mensagens||[]).forEach(m=>msgsR.add(m.id)));
+      if(S.chamados.some(c=>!idsR.has(c.id)||(c.mensagens||[]).some(m=>!msgsR.has(m.id))))sujo=true;}
     carregouNuvem=true;salvarLocal();avisarNovos();abrirCodigoUrl();
     if(JSON.stringify(S)!==antes&&!digitando())render();
     setSync('✅ Sincronizado — igual em todos os celulares');
@@ -276,9 +285,21 @@ setInterval(()=>{if(!document.hidden)puxar()},5000);
 window.addEventListener('online',()=>puxar());
 document.addEventListener('focusout',()=>setTimeout(()=>{if(!digitando())render()},300));
 
-/* auto-atualização */
-setInterval(async()=>{try{const t=await (await fetch(location.href.split('?')[0]+'?cb='+Date.now())).text();
-  const m=t.match(/ATENDIMENTO-VERSAO:([^\s]+)/);if(m&&m[1]!==ATENDIMENTO_VERSAO)location.reload()}catch(e){}},90000);
+/* auto-atualização sem cache: reload comum servia a cópia velha do celular
+   e recarregava de novo a cada 90s. Navega para ?v=<nova>&cb=<hora> (cache
+   nunca viu), 1 tentativa/2min por versão, sem interromper quem digita. */
+async function checarVersaoAtendimento(){try{
+  if(digitando())return;
+  const t=await (await fetch(location.pathname+'?cb='+Date.now(),{cache:'no-store'})).text();
+  const m=t.match(/ATENDIMENTO-VERSAO:([^\s<]+)/);if(!m||m[1]===ATENDIMENTO_VERSAO)return;
+  let alvo='',ts=0;try{alvo=sessionStorage.getItem('atend_upd_alvo')||'';ts=+sessionStorage.getItem('atend_upd_ts')||0}catch(e){}
+  if(alvo===m[1]&&Date.now()-ts<120000)return;
+  try{sessionStorage.setItem('atend_upd_alvo',m[1]);sessionStorage.setItem('atend_upd_ts',String(Date.now()))}catch(e){}
+  salvarLocal();location.replace(location.pathname+'?v='+encodeURIComponent(m[1])+'&cb='+Date.now());
+ }catch(e){}}
+setTimeout(checarVersaoAtendimento,4000);setInterval(checarVersaoAtendimento,90000);
+try{const _qv=new URLSearchParams(location.search).get('v');
+ if(_qv===ATENDIMENTO_VERSAO){history.replaceState(null,'',location.pathname);sessionStorage.removeItem('atend_upd_alvo')}}catch(e){}
 
 /* ---------- confirmação na tela ---------- */
 function confirmar(texto,fn){
@@ -293,7 +314,9 @@ function fecharModal(){document.getElementById('modal').className='modal'}
 
 /* ---------- ações do cliente ---------- */
 function val(id){const e=document.getElementById(id);return e?e.value.trim():''}
+let _ultimoChamadoTs=0;
 function clienteAbrir(){
+  if(Date.now()-_ultimoChamadoTs<1200)return; /* toque duplo não duplica chamado */
   const nome=val('c-nome'),whats=val('c-whats').replace(/\D/g,''),assunto=val('c-assunto'),
         mensagem=val('c-mensagem'),prioridade=val('c-prioridade')||'normal';
   if(!nome)return toast('Escreve seu nome 🙂');
@@ -304,6 +327,7 @@ function clienteAbrir(){
   const c={id:uid(),codigo:novoCodigo(),nome,whats,assunto,prioridade,status:'novo',
     atendenteId:'',atendenteNome:'',criadoEm:agora,atualizadoEm:agora,resolvidoEm:0,
     mensagens:[{id:uid(),de:'cliente',autor:nome,texto:mensagem,em:agora}]};
+  _ultimoChamadoTs=Date.now();
   S.chamados.push(c);chamadoAbertoId=c.id;view='chamadoCliente';mudou();
   toast('✅ Chamado aberto! Seu código é '+c.codigo);
 }
@@ -357,6 +381,7 @@ function senhaEmUso(hash){return hash===S.config.adminHash||S.atendentes.some(a=
 function adminEntrar(){
   const senha=val('a-senha');if(senha.length<4)return toast('Senha de pelo menos 4 dígitos 🙂');
   if(!S.config.adminHash){
+    if(!carregouNuvem){puxar();return toast('⏳ Conectando para conferir se já existe admin… tenta de novo em instantes 🙂')}
     if(senha!==val('a-senha2'))return toast('As senhas não batem 🙂');
     S.config={adminHash:hashSenha(senha),upd:Date.now()};
     setSessao({tipo:'admin',hash:S.config.adminHash});view='painel';mudou();
@@ -532,7 +557,8 @@ function telaChamadoEquipe(){
   const c=chamado(chamadoAbertoId);
   if(!c)return '<div class="vazio">Chamado não encontrado.<br><button class="btn" onclick="ir(\'painel\')">Voltar</button></div>';
   const whats=waCliente(c);
-  let h='<button class="btn-claro" style="margin:0 0 12px" onclick="ir(\'painel\')">⬅️ Voltar para a lista</button>'+htmlCabecalhoChamado(c);
+  let h='<div class="linha" style="margin:0 0 12px"><button class="btn-claro" style="margin:0" onclick="ir(\'painel\')">⬅️ Voltar para a lista</button>'+
+    '<button class="btn-pequeno btn-perigo" style="width:auto;margin:0" onclick="sair()">🚪 Sair</button></div>'+htmlCabecalhoChamado(c);
   h+='<div class="card"><div class="linha">'+
     '<button class="btn-pequeno btn-claro" style="margin:0" onclick="assumir(\''+c.id+'\')">👨‍💻 Assumir</button>'+
     (whats?'<a href="'+whats+'" target="_blank" rel="noopener" style="flex:1;text-decoration:none"><button class="btn-pequeno btn-verde" style="margin:0;width:100%">💬 WhatsApp do cliente</button></a>':'')+'</div>'+
@@ -552,7 +578,8 @@ function telaChamadoEquipe(){
 function telaEquipeAdmin(){
   const pendentes=S.atendentes.filter(a=>a.pendente);
   const ativos=S.atendentes.filter(a=>!a.pendente);
-  let h='<button class="btn-claro" style="margin:0 0 12px" onclick="ir(\'painel\')">⬅️ Voltar para os chamados</button>';
+  let h='<div class="linha" style="margin:0 0 12px"><button class="btn-claro" style="margin:0" onclick="ir(\'painel\')">⬅️ Voltar para os chamados</button>'+
+    '<button class="btn-pequeno btn-perigo" style="width:auto;margin:0" onclick="sair()">🚪 Sair</button></div>';
   if(pendentes.length){
     h+='<div class="aviso">📝 Cadastros aguardando você aceitar</div>'+pendentes.map(a=>
       '<div class="pessoa"><div style="flex:1"><div class="nome">'+esc(a.nome)+'</div>'+
